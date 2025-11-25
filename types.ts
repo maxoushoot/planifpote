@@ -24,12 +24,17 @@ export interface Comment {
   timestamp: number;
 }
 
+export type BudgetLevel = 'FREE' | 'LOW' | 'MEDIUM' | 'HIGH';
+
 export interface PlanEvent {
   id: string;
   groupId: string;
   title: string;
   description: string;
   location?: string;
+  link?: string; // Lien externe (menu, réservation)
+  time?: string; // Heure de l'événement
+  budget?: BudgetLevel; // Niveau de budget
   proposedDates: string[];
   availabilities: Availability[];
   comments: Comment[];

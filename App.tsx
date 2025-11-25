@@ -1,23 +1,34 @@
 import React, { useState, useEffect } from 'react';
 import { v4 as uuidv4 } from 'uuid';
-import { Group, PlanEvent, User, ViewState, AIEventSuggestion, Comment, Notification } from './types';
+import { Group, PlanEvent, User, ViewState, AIEventSuggestion, Comment, Notification, BudgetLevel } from './types';
+import { StorageService } from './services/storage';
 import { Button } from './components/Button';
 import { AvailabilityGrid } from './components/AvailabilityGrid';
 import { AICreator } from './components/AICreator';
 import { Modal } from './components/Modal';
+import { ConfirmModal } from './components/ConfirmModal';
 import { EventComments } from './components/EventComments';
 import { AuthForms } from './components/AuthForms';
 import { PricingModal } from './components/PricingModal';
 import { NotificationCenter } from './components/NotificationCenter';
 import { ToastContainer, useToast } from './components/Toast';
+import { Input } from './components/Input';
 import { 
   Calendar, Users, MapPin, Plus, ArrowLeft, LogOut, ChevronRight, X, 
   Hash, Copy, CheckCircle, Clock, CalendarCheck, Star, Bell, Download, Crown, 
-  Settings, Trash2, UserMinus, AlertTriangle
+  Settings, Trash2, UserMinus, AlertTriangle, Link, Banknote
 } from 'lucide-react';
 
 // --- ID Helper ---
 const generateShortCode = () => Math.random().toString(36).substring(2, 7).toUpperCase();
+
+interface ConfirmationState {
+  title: string;
+  message: string;
+  onConfirm: () => void;
+  isDangerous: boolean;
+  confirmText?: string;
+}
 
 // --- Main App ---
 const App: React.FC = () => {
@@ -41,46 +52,56 @@ const App: React.FC = () => {
   const [showCreateEventModal, setShowCreateEventModal] = useState(false);
   const [showPricingModal, setShowPricingModal] = useState(false);
   const [showNotifications, setShowNotifications] = useState(false);
+  
+  // Confirmation Modal State
+  const [confirmState, setConfirmState] = useState<ConfirmationState | null>(null);
 
   // Forms Data
   const [newGroupName, setNewGroupName] = useState('');
   const [newGroupType, setNewGroupType] = useState('Friends');
   const [joinCode, setJoinCode] = useState('');
   
+  // Event Form Data
   const [newEventTitle, setNewEventTitle] = useState('');
   const [newEventDesc, setNewEventDesc] = useState('');
   const [newEventLocation, setNewEventLocation] = useState('');
+  const [newEventLink, setNewEventLink] = useState('');
+  const [newEventTime, setNewEventTime] = useState('');
+  const [newEventBudget, setNewEventBudget] = useState<BudgetLevel | ''>('');
   const [newEventDates, setNewEventDates] = useState<string[]>([]);
   const [dateInput, setDateInput] = useState('');
+  
+  // Validation Errors
+  const [formErrors, setFormErrors] = useState<Record<string, string>>({});
 
   // --- Effects ---
   useEffect(() => {
-    const savedUser = localStorage.getItem('planif_current_user');
-    const savedUsersDB = localStorage.getItem('planif_users_db');
-    const savedGroups = localStorage.getItem('planif_groups');
-    const savedNotifs = localStorage.getItem('planif_notifications');
+    // Load data from Storage Service
+    const loadedUsers = StorageService.getUsers();
+    const loadedGroups = StorageService.getGroups();
+    const loadedNotifs = StorageService.getNotifications();
+    const loadedCurrentUser = StorageService.getCurrentUser();
 
-    if (savedUsersDB) setUsers(JSON.parse(savedUsersDB));
-    if (savedGroups) setGroups(JSON.parse(savedGroups));
-    if (savedNotifs) setNotifications(JSON.parse(savedNotifs));
+    setUsers(loadedUsers);
+    setGroups(loadedGroups);
+    setNotifications(loadedNotifs);
     
-    if (savedUser) {
-      const user = JSON.parse(savedUser);
-      setCurrentUser(user);
+    if (loadedCurrentUser) {
+      setCurrentUser(loadedCurrentUser);
       setView('DASHBOARD');
     }
   }, []);
 
   useEffect(() => {
-    if (groups.length > 0) localStorage.setItem('planif_groups', JSON.stringify(groups));
+    if (groups.length > 0) StorageService.saveGroups(groups);
   }, [groups]);
 
   useEffect(() => {
-    if (users.length > 0) localStorage.setItem('planif_users_db', JSON.stringify(users));
+    if (users.length > 0) StorageService.saveUsers(users);
   }, [users]);
 
   useEffect(() => {
-     localStorage.setItem('planif_notifications', JSON.stringify(notifications));
+     StorageService.saveNotifications(notifications);
   }, [notifications]);
 
   // --- Logic Helpers ---
@@ -104,13 +125,13 @@ const App: React.FC = () => {
     }
 
     setCurrentUser(user);
-    localStorage.setItem('planif_current_user', JSON.stringify(user));
+    StorageService.saveCurrentUser(user);
     setView('DASHBOARD');
   };
 
   const handleLogout = () => {
     setCurrentUser(null);
-    localStorage.removeItem('planif_current_user');
+    StorageService.saveCurrentUser(null);
     setView('LANDING');
     setCurrentGroup(null);
     setCurrentEvent(null);
@@ -121,15 +142,25 @@ const App: React.FC = () => {
     if (!currentUser) return;
     const updatedUser: User = { ...currentUser, tier: 'PREMIUM' };
     setCurrentUser(updatedUser);
-    localStorage.setItem('planif_current_user', JSON.stringify(updatedUser));
+    StorageService.saveCurrentUser(updatedUser);
     setUsers(users.map(u => u.id === updatedUser.id ? updatedUser : u));
     addToast('success', 'Félicitations ! Vous êtes maintenant membre Premium.');
+  };
+
+  const openConfirmation = (config: ConfirmationState) => {
+    setConfirmState(config);
   };
 
   // --- Core Features ---
 
   const createGroup = () => {
-    if (!newGroupName.trim() || !currentUser) return;
+    if (!currentUser) return;
+
+    // Validation
+    if (!newGroupName.trim()) {
+      setFormErrors({...formErrors, groupName: 'Le nom du groupe est requis'});
+      return;
+    }
 
     const userGroups = groups.filter(g => g.ownerId === currentUser.id);
     if (currentUser.tier === 'STANDARD' && userGroups.length >= 3) {
@@ -150,12 +181,18 @@ const App: React.FC = () => {
     };
     setGroups([...groups, newGroup]);
     setNewGroupName('');
+    setFormErrors({});
     setShowCreateGroupModal(false);
     addToast('success', `Le groupe "${newGroupName}" a été créé !`);
   };
 
   const joinGroup = () => {
-    if (!joinCode.trim() || !currentUser) return;
+    if (!currentUser) return;
+    if (!joinCode.trim()) {
+      setFormErrors({...formErrors, joinCode: 'Code requis'});
+      return;
+    }
+
     const group = groups.find(g => g.inviteCode === joinCode.toUpperCase());
     
     if (group) {
@@ -166,6 +203,7 @@ const App: React.FC = () => {
         setGroups(groups.map(g => g.id === group.id ? updatedGroup : g));
         setShowJoinGroupModal(false);
         setJoinCode('');
+        setFormErrors({});
         
         addNotification(group.ownerId, 'INVITE', `${currentUser.name} a rejoint le groupe ${group.name}`);
         addToast('success', `Vous avez rejoint "${group.name}" !`);
@@ -177,33 +215,44 @@ const App: React.FC = () => {
     }
   };
 
-  const deleteGroup = () => {
-    if (!currentGroup || !currentUser) return;
-    if (confirm("Êtes-vous sûr de vouloir supprimer définitivement ce groupe ?")) {
-      setGroups(groups.filter(g => g.id !== currentGroup.id));
-      setView('DASHBOARD');
-      setCurrentGroup(null);
-      addToast('info', 'Groupe supprimé.');
-    }
+  const handleDeleteGroupClick = () => {
+    if (!currentGroup) return;
+    openConfirmation({
+      title: "Supprimer le groupe ?",
+      message: "Cette action est irréversible. Tout l'historique et les événements seront perdus.",
+      isDangerous: true,
+      confirmText: "Supprimer définitivement",
+      onConfirm: () => {
+        setGroups(groups.filter(g => g.id !== currentGroup.id));
+        setView('DASHBOARD');
+        setCurrentGroup(null);
+        addToast('info', 'Groupe supprimé.');
+      }
+    });
   };
 
-  const removeMember = (userId: string) => {
+  const handleRemoveMemberClick = (userId: string) => {
     if (!currentGroup || !currentUser) return;
-    // Prevent removing self (leave group instead)
     if (userId === currentUser.id) {
        addToast('error', "Vous ne pouvez pas vous exclure. Quittez le groupe si nécessaire.");
        return;
     }
 
-    if (confirm("Voulez-vous retirer ce membre du groupe ?")) {
-      const updatedGroup = {
-        ...currentGroup,
-        members: currentGroup.members.filter(m => m.id !== userId)
-      };
-      setGroups(groups.map(g => g.id === currentGroup.id ? updatedGroup : g));
-      setCurrentGroup(updatedGroup);
-      addToast('success', 'Membre retiré du groupe.');
-    }
+    openConfirmation({
+      title: "Retirer ce membre ?",
+      message: "Voulez-vous vraiment retirer cette personne du groupe ?",
+      isDangerous: true,
+      confirmText: "Retirer",
+      onConfirm: () => {
+        const updatedGroup = {
+          ...currentGroup,
+          members: currentGroup.members.filter(m => m.id !== userId)
+        };
+        setGroups(groups.map(g => g.id === currentGroup.id ? updatedGroup : g));
+        setCurrentGroup(updatedGroup);
+        addToast('success', 'Membre retiré du groupe.');
+      }
+    });
   };
 
   const addNotification = (userId: string, type: Notification['type'], message: string) => {
@@ -235,11 +284,22 @@ const App: React.FC = () => {
     if (dateInput && !newEventDates.includes(dateInput)) {
       setNewEventDates([...newEventDates, dateInput].sort());
       setDateInput('');
+      setFormErrors({...formErrors, dates: ''});
     }
   };
 
   const createEvent = () => {
-    if (!currentGroup || !newEventTitle || newEventDates.length === 0 || !currentUser) return;
+    if (!currentGroup || !currentUser) return;
+
+    // Validation
+    const errors: Record<string, string> = {};
+    if (!newEventTitle.trim()) errors.title = 'Titre requis';
+    if (newEventDates.length === 0) errors.dates = 'Au moins une date requise';
+    
+    if (Object.keys(errors).length > 0) {
+      setFormErrors(errors);
+      return;
+    }
     
     const newEvent: PlanEvent = {
       id: uuidv4(),
@@ -247,6 +307,9 @@ const App: React.FC = () => {
       title: newEventTitle,
       description: newEventDesc,
       location: newEventLocation,
+      link: newEventLink,
+      time: newEventTime,
+      budget: newEventBudget as BudgetLevel || undefined,
       proposedDates: newEventDates,
       availabilities: [],
       comments: [],
@@ -271,26 +334,39 @@ const App: React.FC = () => {
       addNotification(m.id, 'VOTE', `${currentUser.name} a proposé "${newEventTitle}" dans ${currentGroup.name}`);
     });
 
+    // Reset Form
     setNewEventTitle('');
     setNewEventDesc('');
     setNewEventLocation('');
+    setNewEventLink('');
+    setNewEventTime('');
+    setNewEventBudget('');
     setNewEventDates([]);
+    setFormErrors({});
+    
     addToast('success', 'Événement créé avec succès !');
   };
 
-  const cancelEvent = () => {
+  const handleCancelEventClick = () => {
     if (!currentEvent || !currentGroup || !currentUser) return;
-    if (confirm("Voulez-vous vraiment annuler cet événement ?")) {
-      const updatedEvent: PlanEvent = { ...currentEvent, status: 'CANCELLED' };
-      updateEventState(updatedEvent);
-      addToast('info', 'Événement annulé.');
-    }
+    openConfirmation({
+      title: "Annuler l'événement ?",
+      message: "Les participants seront notifiés de l'annulation.",
+      isDangerous: true,
+      confirmText: "Annuler l'événement",
+      onConfirm: () => {
+        const updatedEvent: PlanEvent = { ...currentEvent, status: 'CANCELLED' };
+        updateEventState(updatedEvent);
+        addToast('info', 'Événement annulé.');
+      }
+    });
   };
 
   const handleAISelection = (suggestion: AIEventSuggestion) => {
     setNewEventTitle(suggestion.title);
     setNewEventDesc(suggestion.description);
     setNewEventLocation(suggestion.locationIdea);
+    setFormErrors({});
   };
 
   const handleVote = (dateStr: string, status: 'available' | 'maybe' | 'unavailable') => {
@@ -324,20 +400,26 @@ const App: React.FC = () => {
     if (!currentEvent || !currentUser || !currentGroup) return;
     if (currentEvent.createdById !== currentUser.id) return;
 
-    if (!window.confirm(`Confirmer l'événement pour le ${new Date(dateStr).toLocaleDateString('fr-FR')} ? Cela clôturera les votes.`)) return;
+    openConfirmation({
+      title: "Confirmer cette date ?",
+      message: `Cela clôturera les votes et fixera l'événement au ${new Date(dateStr).toLocaleDateString('fr-FR')}.`,
+      isDangerous: false,
+      confirmText: "Valider la date",
+      onConfirm: () => {
+        const updatedEvent: PlanEvent = {
+          ...currentEvent,
+          status: 'CONFIRMED',
+          finalDate: dateStr
+        };
+        updateEventState(updatedEvent);
 
-    const updatedEvent: PlanEvent = {
-      ...currentEvent,
-      status: 'CONFIRMED',
-      finalDate: dateStr
-    };
-    updateEventState(updatedEvent);
-
-    const participants = new Set(currentEvent.availabilities.map(a => a.userId));
-    participants.forEach(uid => {
-      addNotification(uid, 'CONFIRMATION', `C'est validé ! "${currentEvent.title}" aura lieu le ${new Date(dateStr).toLocaleDateString('fr-FR')}`);
+        const participants = new Set(currentEvent.availabilities.map(a => a.userId));
+        participants.forEach(uid => {
+          addNotification(uid, 'CONFIRMATION', `C'est validé ! "${currentEvent.title}" aura lieu le ${new Date(dateStr).toLocaleDateString('fr-FR')}`);
+        });
+        addToast('success', 'Date confirmée !');
+      }
     });
-    addToast('success', 'Date confirmée !');
   };
 
   const handleAddComment = (text: string) => {
@@ -377,7 +459,7 @@ const App: React.FC = () => {
     const date = new Date(currentEvent.finalDate);
     const dateStr = date.toISOString().replace(/-|:|\.\d+/g, "").substring(0, 8); 
     
-    const icsContent = `BEGIN:VCALENDAR
+    const icsContent: string = `BEGIN:VCALENDAR
 VERSION:2.0
 PRODID:-//PlanifPotes//FR
 BEGIN:VEVENT
@@ -718,7 +800,7 @@ END:VCALENDAR`;
                           </div>
                           {currentUser.id === currentGroup.ownerId && member.id !== currentUser.id && (
                              <button 
-                              onClick={() => removeMember(member.id)}
+                              onClick={() => handleRemoveMemberClick(member.id)}
                               className="text-slate-300 hover:text-red-500 opacity-0 group-hover:opacity-100 transition-all p-2"
                               title="Retirer du groupe"
                              >
@@ -740,7 +822,7 @@ END:VCALENDAR`;
                               <AlertTriangle className="w-4 h-4" /> Zone de danger
                            </h4>
                            <p className="text-sm text-red-600/80 mb-4">La suppression du groupe est irréversible. Tous les événements et l'historique seront perdus.</p>
-                           <Button onClick={deleteGroup} className="bg-red-600 hover:bg-red-700 text-white border-none">
+                           <Button onClick={handleDeleteGroupClick} className="bg-red-600 hover:bg-red-700 text-white border-none">
                               <Trash2 className="w-4 h-4 mr-2" /> Supprimer le groupe
                            </Button>
                         </div>
@@ -797,7 +879,10 @@ END:VCALENDAR`;
                              <span className="text-xs text-slate-400">• Créé par {event.createdBy}</span>
                            </div>
                            <h4 className="font-bold text-lg text-slate-800 group-hover:text-primary transition-colors">{event.title}</h4>
-                           <p className="text-slate-500 text-sm line-clamp-1 mb-2">{event.description}</p>
+                           <div className="text-slate-500 text-sm mb-2 flex flex-wrap gap-3">
+                             {event.description && <span className="line-clamp-1">{event.description}</span>}
+                             {event.time && <span className="flex items-center gap-1"><Clock className="w-3 h-3"/> {event.time}</span>}
+                           </div>
                            
                            {event.status === 'CONFIRMED' && event.finalDate && (
                               <div className="inline-flex items-center gap-1.5 text-sm font-semibold text-green-700 bg-green-50 px-3 py-1 rounded-md border border-green-100">
@@ -808,7 +893,7 @@ END:VCALENDAR`;
                          </div>
                          <div className="mt-4 md:mt-0 md:pl-6 flex items-center gap-4">
                              <div className="flex -space-x-2 overflow-hidden">
-                                {Array.from(new Set(event.availabilities.map(a => a.userName))).slice(0, 3).map((name, i) => (
+                                {Array.from(new Set(event.availabilities.map(a => a.userName))).slice(0, 3).map((name: string, i) => (
                                    <div key={i} className="inline-block h-8 w-8 rounded-full ring-2 ring-white bg-slate-200 flex items-center justify-center text-[10px] font-bold text-slate-600" title={name}>
                                       {name.charAt(0)}
                                    </div>
@@ -844,7 +929,7 @@ END:VCALENDAR`;
                 
                 <div className="flex gap-2">
                    {currentEvent.createdById === currentUser.id && currentEvent.status !== 'CANCELLED' && (
-                      <Button size="sm" variant="ghost" className="text-red-500 hover:text-red-600 hover:bg-red-50" onClick={cancelEvent}>
+                      <Button size="sm" variant="ghost" className="text-red-500 hover:text-red-600 hover:bg-red-50" onClick={handleCancelEventClick}>
                          Annuler
                       </Button>
                    )}
@@ -934,6 +1019,19 @@ END:VCALENDAR`;
 
       {/* --- MODALS --- */}
 
+      {/* Confirmation Modal */}
+      {confirmState && (
+        <ConfirmModal 
+          isOpen={true}
+          onClose={() => setConfirmState(null)}
+          onConfirm={confirmState.onConfirm}
+          title={confirmState.title}
+          message={confirmState.message}
+          confirmText={confirmState.confirmText}
+          isDangerous={confirmState.isDangerous}
+        />
+      )}
+
       {/* Pricing Modal */}
       {currentUser && (
         <PricingModal 
@@ -951,15 +1049,14 @@ END:VCALENDAR`;
         title="Créer un nouveau groupe"
       >
          <div className="space-y-4">
-            <div>
-              <label className="block text-sm font-medium text-slate-700 mb-1">Nom du groupe</label>
-              <input 
-                className="border border-slate-300 rounded-lg p-3 w-full focus:ring-2 focus:ring-primary focus:border-transparent outline-none transition-shadow"
-                placeholder="Ex: Les Sportifs du Dimanche"
-                value={newGroupName}
-                onChange={(e) => setNewGroupName(e.target.value)}
-              />
-            </div>
+            <Input 
+              label="Nom du groupe"
+              placeholder="Ex: Les Sportifs du Dimanche"
+              value={newGroupName}
+              onChange={(e) => setNewGroupName(e.target.value)}
+              error={formErrors.groupName}
+            />
+            
             <div>
               <label className="block text-sm font-medium text-slate-700 mb-1">Type de groupe</label>
               <div className="grid grid-cols-2 gap-2">
@@ -976,7 +1073,7 @@ END:VCALENDAR`;
             </div>
             <div className="pt-4 flex justify-end gap-3">
                <Button variant="ghost" onClick={() => setShowCreateGroupModal(false)}>Annuler</Button>
-               <Button onClick={createGroup} disabled={!newGroupName.trim()}>Créer</Button>
+               <Button onClick={createGroup}>Créer</Button>
             </div>
          </div>
       </Modal>
@@ -989,19 +1086,19 @@ END:VCALENDAR`;
       >
          <div className="space-y-4">
             <p className="text-sm text-slate-600">Entrez le code d'invitation fourni par l'administrateur du groupe.</p>
-            <div className="relative">
-              <Hash className="absolute left-3 top-3 w-5 h-5 text-slate-400" />
-              <input 
-                className="border border-slate-300 rounded-lg p-3 pl-10 w-full uppercase font-mono tracking-widest focus:ring-2 focus:ring-primary focus:border-transparent outline-none"
-                placeholder="CODE"
-                maxLength={5}
-                value={joinCode}
-                onChange={(e) => setJoinCode(e.target.value.toUpperCase())}
-              />
-            </div>
+            <Input 
+              label="Code d'invitation"
+              icon={Hash}
+              placeholder="CODE"
+              maxLength={5}
+              value={joinCode}
+              onChange={(e) => setJoinCode(e.target.value.toUpperCase())}
+              className="uppercase font-mono"
+              error={formErrors.joinCode}
+            />
             <div className="pt-4 flex justify-end gap-3">
                <Button variant="ghost" onClick={() => setShowJoinGroupModal(false)}>Annuler</Button>
-               <Button onClick={joinGroup} disabled={joinCode.length < 3}>Rejoindre</Button>
+               <Button onClick={joinGroup}>Rejoindre</Button>
             </div>
          </div>
       </Modal>
@@ -1026,42 +1123,67 @@ END:VCALENDAR`;
             )}
             
             <div className="space-y-4">
-              <div>
-                <label className="block text-sm font-medium text-slate-700 mb-1">Titre</label>
-                <input 
-                  className="w-full border border-slate-300 rounded-lg p-2.5 focus:ring-2 focus:ring-primary focus:border-transparent outline-none transition-shadow"
-                  placeholder="Ex: Soirée Burger"
-                  value={newEventTitle}
-                  onChange={(e) => setNewEventTitle(e.target.value)}
-                />
-              </div>
+              <Input 
+                label="Titre"
+                placeholder="Ex: Soirée Burger"
+                value={newEventTitle}
+                onChange={(e) => setNewEventTitle(e.target.value)}
+                error={formErrors.title}
+              />
+              
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                 <Input 
+                    label="Lieu (Optionnel)"
+                    icon={MapPin}
+                    placeholder="Chez Marco..."
+                    value={newEventLocation}
+                    onChange={(e) => setNewEventLocation(e.target.value)}
+                 />
+                 <Input 
+                    label="Heure (Optionnel)"
+                    type="time"
+                    value={newEventTime}
+                    onChange={(e) => setNewEventTime(e.target.value)}
+                 />
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                 <Input 
+                    label="Lien (Menu, Résa...)"
+                    icon={Link}
+                    placeholder="https://..."
+                    value={newEventLink}
+                    onChange={(e) => setNewEventLink(e.target.value)}
+                 />
                  <div>
-                    <label className="block text-sm font-medium text-slate-700 mb-1">Lieu (Optionnel)</label>
-                    <div className="relative">
-                       <MapPin className="absolute left-3 top-2.5 w-4 h-4 text-slate-400" />
-                       <input 
-                        className="w-full border border-slate-300 rounded-lg p-2.5 pl-9 focus:ring-2 focus:ring-primary focus:border-transparent outline-none"
-                        placeholder="Chez Marco..."
-                        value={newEventLocation}
-                        onChange={(e) => setNewEventLocation(e.target.value)}
-                      />
-                    </div>
+                    <label className="block text-sm font-medium text-slate-700 mb-1">Budget</label>
+                    <select 
+                      className="w-full border border-slate-300 rounded-lg p-2.5 bg-white focus:ring-2 focus:ring-primary/20 outline-none"
+                      value={newEventBudget}
+                      onChange={(e) => setNewEventBudget(e.target.value as BudgetLevel)}
+                    >
+                       <option value="">Non spécifié</option>
+                       <option value="FREE">Gratuit</option>
+                       <option value="LOW">€ Économique</option>
+                       <option value="MEDIUM">€€ Moyen</option>
+                       <option value="HIGH">€€€ Élevé</option>
+                    </select>
                  </div>
               </div>
+
               <div>
                 <label className="block text-sm font-medium text-slate-700 mb-1">Description</label>
                 <textarea 
                   className="w-full border border-slate-300 rounded-lg p-2.5 focus:ring-2 focus:ring-primary focus:border-transparent outline-none"
                   rows={2}
-                  placeholder="Détails, liens, heure..."
+                  placeholder="Détails, liens, infos pratiques..."
                   value={newEventDesc}
                   onChange={(e) => setNewEventDesc(e.target.value)}
                 />
               </div>
               
-              <div className="bg-slate-50 p-4 rounded-lg border border-slate-200">
-                <label className="block text-sm font-bold text-slate-700 mb-2">Proposer des dates</label>
+              <div className={`bg-slate-50 p-4 rounded-lg border ${formErrors.dates ? 'border-red-300 ring-1 ring-red-100' : 'border-slate-200'}`}>
+                <label className="block text-sm font-bold text-slate-700 mb-2">Proposer des dates <span className="text-red-500">*</span></label>
                 <div className="flex gap-2 mb-3">
                   <input 
                     type="date"
@@ -1072,6 +1194,8 @@ END:VCALENDAR`;
                   />
                   <Button type="button" variant="secondary" onClick={addDateToNewEvent} disabled={!dateInput}>Ajouter</Button>
                 </div>
+                {formErrors.dates && <p className="text-xs text-red-500 mb-2">{formErrors.dates}</p>}
+                
                 <div className="flex flex-wrap gap-2 min-h-[40px]">
                   {newEventDates.length === 0 && <span className="text-xs text-slate-400 italic py-1">Aucune date ajoutée</span>}
                   {newEventDates.map(d => (
@@ -1086,9 +1210,7 @@ END:VCALENDAR`;
             
             <div className="pt-2 flex justify-end gap-3 border-t border-slate-100">
                <Button variant="ghost" onClick={() => setShowCreateEventModal(false)}>Annuler</Button>
-               <Button onClick={createEvent} disabled={!newEventTitle || newEventDates.length === 0}>
-                  Lancer le sondage
-               </Button>
+               <Button onClick={createEvent}>Lancer le sondage</Button>
             </div>
          </div>
       </Modal>
