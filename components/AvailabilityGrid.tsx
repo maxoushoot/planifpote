@@ -1,3 +1,4 @@
+
 import React from 'react';
 import { PlanEvent, User, BudgetLevel } from '../types';
 import { Check, X, HelpCircle, Star, CalendarCheck, Clock, Banknote, ExternalLink } from 'lucide-react';
@@ -10,7 +11,8 @@ interface AvailabilityGridProps {
   isCreator: boolean;
 }
 
-export const AvailabilityGrid: React.FC<AvailabilityGridProps> = ({ 
+// Utilisation de React.memo pour optimiser les performances de rendu
+export const AvailabilityGrid: React.FC<AvailabilityGridProps> = React.memo(({ 
   event, 
   currentUser, 
   onVote, 
@@ -197,4 +199,4 @@ export const AvailabilityGrid: React.FC<AvailabilityGridProps> = ({
       </div>
     </div>
   );
-};
+});

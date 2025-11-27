@@ -1,5 +1,6 @@
-import React, { useEffect, useRef } from 'react';
-import { X } from 'lucide-react';
+
+import React, { useEffect, useRef, useState } from 'react';
+import { X, ChevronDown } from 'lucide-react';
 
 interface ModalProps {
   isOpen: boolean;
@@ -9,35 +10,58 @@ interface ModalProps {
 }
 
 export const Modal: React.FC<ModalProps> = ({ isOpen, onClose, title, children }) => {
-  const modalRef = useRef<HTMLDivElement>(null);
+  const [isVisible, setIsVisible] = useState(false);
+  const [isClosing, setIsClosing] = useState(false);
 
   useEffect(() => {
-    const handleEscape = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-    };
-    if (isOpen) document.addEventListener('keydown', handleEscape);
-    return () => document.removeEventListener('keydown', handleEscape);
-  }, [isOpen, onClose]);
+    if (isOpen) {
+      setIsVisible(true);
+      document.body.style.overflow = 'hidden';
+    } else {
+      setIsClosing(true);
+      const timer = setTimeout(() => {
+        setIsVisible(false);
+        setIsClosing(false);
+        document.body.style.overflow = '';
+      }, 300);
+      return () => clearTimeout(timer);
+    }
+  }, [isOpen]);
 
-  if (!isOpen) return null;
+  if (!isVisible && !isOpen) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-sm animate-in fade-in duration-200">
+    <div className={`fixed inset-0 z-50 flex items-end md:items-center justify-center pointer-events-none`}>
+      {/* Backdrop */}
       <div 
-        ref={modalRef}
-        className="bg-white rounded-xl shadow-2xl w-full max-w-lg overflow-hidden animate-in zoom-in-95 duration-200"
-        onClick={(e) => e.stopPropagation()}
+        className={`absolute inset-0 bg-black/40 backdrop-blur-[2px] transition-opacity duration-300 pointer-events-auto
+          ${isOpen && !isClosing ? 'opacity-100' : 'opacity-0'}`}
+        onClick={onClose}
+      />
+
+      {/* Modal / Bottom Sheet Content */}
+      <div 
+        className={`bg-white w-full md:w-full md:max-w-lg md:rounded-2xl rounded-t-3xl shadow-[0_-4px_24px_rgba(0,0,0,0.1)] 
+          flex flex-col max-h-[90vh] md:max-h-[85vh] pointer-events-auto transform transition-transform duration-300 ease-out
+          ${isOpen && !isClosing ? 'translate-y-0 scale-100' : 'translate-y-full md:translate-y-10 md:opacity-0 md:scale-95'}
+        `}
       >
-        <div className="px-6 py-4 border-b border-slate-100 flex justify-between items-center bg-slate-50/50">
-          <h3 className="font-bold text-lg text-slate-800">{title}</h3>
+        {/* Mobile Handle */}
+        <div className="md:hidden flex justify-center pt-3 pb-1" onClick={onClose}>
+           <div className="w-12 h-1.5 bg-slate-200 rounded-full" />
+        </div>
+
+        <div className="px-6 py-4 md:py-5 border-b border-slate-50 flex justify-between items-center bg-white rounded-t-3xl md:rounded-t-2xl">
+          <h3 className="font-bold text-xl text-slate-800">{title}</h3>
           <button 
             onClick={onClose}
-            className="p-1 rounded-full hover:bg-slate-200 text-slate-500 transition-colors"
+            className="p-2 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-500 transition-colors"
           >
-            <X className="w-5 h-5" />
+            {window.innerWidth < 768 ? <ChevronDown className="w-5 h-5" /> : <X className="w-5 h-5" />}
           </button>
         </div>
-        <div className="p-6 overflow-y-auto max-h-[80vh]">
+        
+        <div className="p-6 overflow-y-auto custom-scrollbar pb-safe-bottom">
           {children}
         </div>
       </div>
